@@ -29,6 +29,10 @@ GHOST_DELETE_DELAY_SECONDS = 0.5
 # Discord's RoleSelect component allows up to 25 options selected.
 MAX_ROLES_PER_SELECT = 25
 
+# Show the member name list in the embed only when the count is at or below
+# this threshold; larger groups just get the count to avoid wall-of-text.
+MEMBER_LIST_THRESHOLD = 20
+
 
 def chunk_mentions(user_ids: Iterable[int]) -> list[str]:
     """Pack `<@uid>` tokens into space-separated chunks ≤ MAX_CHUNK_CHARS."""
@@ -82,8 +86,20 @@ class RoleIntersectionView(discord.ui.View):
             return
         self.selected_roles = list(select.values)
         criteria = " ∩ ".join(r.mention for r in self.selected_roles)
+
+        preview = ""
+        guild = interaction.guild
+        if guild is not None:
+            role_ids = {r.id for r in self.selected_roles}
+            count = sum(
+                1
+                for m in guild.members
+                if not m.bot and role_ids.issubset({r.id for r in m.roles})
+            )
+            preview = f"\n預計將 tag **{count}** 位成員。"
+
         await interaction.response.send_message(
-            f"目前已選: {criteria}\n按下「執行 Tag」進行通知。",
+            f"目前已選: {criteria}{preview}\n按下「執行 Tag」進行通知。",
             ephemeral=True,
         )
 
@@ -187,10 +203,11 @@ class RoleIntersectionView(discord.ui.View):
             ),
             color=discord.Color.blurple(),
         )
-        names_text = ", ".join(m.display_name for m in viewable)
-        if len(names_text) > 1024:  # Embed field value cap.
-            names_text = names_text[:1021] + "…"
-        embed.add_field(name="成員清單", value=names_text or "—", inline=False)
+        if len(viewable) <= MEMBER_LIST_THRESHOLD:
+            names_text = ", ".join(m.display_name for m in viewable)
+            if len(names_text) > 1024:
+                names_text = names_text[:1021] + "…"
+            embed.add_field(name="成員清單", value=names_text or "—", inline=False)
         await channel.send(embed=embed)
 
         skipped = len(matched) - len(viewable)
